@@ -191,8 +191,21 @@ fn normal_for_triangle(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
     let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
     let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-    let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(0.000001);
-    [n[0] / length, n[1] / length, n[2] / length]
+    let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+
+    // Handle degenerate triangles near sphere poles.
+    if length.is_finite() && length > 1.0e-8 {
+        return [n[0] / length, n[1] / length, n[2] / length];
+    }
+
+    let center = [a[0] + b[0] + c[0], a[1] + b[1] + c[1], a[2] + b[2] + c[2]];
+    let center_length = (center[0] * center[0] + center[1] * center[1] + center[2] * center[2]).sqrt();
+
+    if center_length.is_finite() && center_length > 1.0e-8 {
+        return [center[0] / center_length, center[1] / center_length, center[2] / center_length];
+    }
+
+    [0.0, 1.0, 0.0]
 }
 
 fn uv_for_position(kind: i32, point: [f32; 3]) -> [f32; 2] {
@@ -451,6 +464,9 @@ pub fn build_glb(source: &str) -> Result<Vec<u8>, String> {
     }
     if !animations_out.is_empty() { root["animations"] = json!(animations_out); }
 
+    // Include animation accessors and buffer views in the final GLB JSON.
+    root["accessors"] = json!(accessors);
+    root["bufferViews"] = json!(buffer_views);
     root["buffers"][0]["byteLength"] = json!(binary.len());
     let mut json_bytes = serde_json::to_vec(&root).map_err(|error| format!("Could not encode glTF JSON: {error}"))?;
     pad4(&mut json_bytes, b' ');
