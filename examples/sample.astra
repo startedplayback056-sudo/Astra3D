@@ -1,0 +1,44 @@
+{
+  "format": "astra3d-project",
+  "schemaVersion": 1,
+  "applicationVersion": "0.3.0",
+  "projectName": "Astra3D Sample Scene",
+  "objects": [
+    {
+      "id": 1,
+      "name": "Main Cube",
+      "kind": 0,
+      "position": [0.0, 0.0, 0.0],
+      "rotationEuler": [0.0, 18.0, 0.0],
+      "scale": [1.0, 1.0, 1.0]
+    },
+    {
+      "id": 2,
+      "name": "Accent Sphere",
+      "kind": 1,
+      "position": [1.15, 0.0, 0.0],
+      "rotationEuler": [0.0, 0.0, 0.0],
+      "scale": [0.8, 0.8, 0.8]
+    },
+    {
+      "id": 3,
+      "name": "Display Cylinder",
+      "kind": 2,
+      "position": [-1.15, 0.0, 0.0],
+      "rotationEuler": [0.0, 0.0, 24.0],
+      "scale": [0.7, 1.0, 0.7]
+    }
+  ],
+  "material": {
+    "baseColor": [0.56, 0.84, 0.71, 1.0],
+    "metallic": 0.12,
+    "roughness": 0.58,
+    "textureName": "No image texture"
+  },
+  "preview": {
+    "autoRotate": false,
+    "videoResolution": "720p",
+    "videoFps": 30,
+    "videoDuration": 5.0
+  }
+}

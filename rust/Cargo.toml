@@ -1,0 +1,13 @@
+[package]
+name = "astra3d-core"
+version = "0.3.0"
+edition = "2021"
+
+[lib]
+name = "astra3d_core"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+jni = "0.21.1"
+serde_json = "1.0"
+base64 = "0.22"
