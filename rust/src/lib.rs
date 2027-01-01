@@ -1,12 +1,17 @@
+pub mod rig;
+pub mod glb_mesh;
 use base64::Engine;
-use jni::objects::{JObject, JString};
-use jni::sys::{jbyte, jbyteArray, jboolean, jfloatArray, jint, jstring};
+use jni::objects::{JByteArray, JObject, JString};
+use jni::sys::{jbyte, jbyteArray, jboolean, jfloat, jfloatArray, jint, jstring};
 use jni::JNIEnv;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 mod editor_history;
+mod animation;
+mod glb_import;
+mod scene_v2;
 use editor_history::EditorHistory;
 
 static EDITOR_HISTORY: OnceLock<Mutex<EditorHistory>> = OnceLock::new();
@@ -15,7 +20,71 @@ fn editor_history() -> &'static Mutex<EditorHistory> {
     EDITOR_HISTORY.get_or_init(|| Mutex::new(EditorHistory::default()))
 }
 
-const VERSION: &str = "Astra3D Rust Core 0.4.0";
+const VERSION: &str = "Astra3D Rust Core 0.5.0";
+
+fn read_java_string(env: &mut JNIEnv, value: &JString) -> Result<String, String> {
+    env.get_string(value).map(String::from).map_err(|error| error.to_string())
+}
+
+fn read_java_bytes(env: &mut JNIEnv, value: &JByteArray) -> Result<Vec<u8>, String> {
+    let length = env.get_array_length(value).map_err(|error| error.to_string())?;
+    if length <= 0 { return Err("GLB byte array is empty".to_string()); }
+    let mut signed = vec![0 as jbyte; length as usize];
+    env.get_byte_array_region(value, 0, &mut signed).map_err(|error| error.to_string())?;
+    Ok(signed.into_iter().map(|byte| byte as u8).collect())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_astra3d_app_NativeBridge_nativeInspectGlb(
+    mut env: JNIEnv,
+    _this: JObject,
+    payload: JByteArray,
+) -> jstring {
+    let result = read_java_bytes(&mut env, &payload)
+        .and_then(|bytes| glb_import::inspect_glb_json(&bytes));
+    match result {
+        Ok(report) => env.new_string(report).expect("GLB report string").into_raw(),
+        Err(message) => {
+            let _ = env.throw_new("java/lang/IllegalArgumentException", message.as_str());
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_astra3d_app_NativeBridge_nativeValidateSceneV2(
+    mut env: JNIEnv,
+    _this: JObject,
+    payload: JString,
+) -> jstring {
+    let result = read_java_string(&mut env, &payload)
+        .and_then(|source| scene_v2::validate_scene_v2(&source));
+    match result {
+        Ok(report) => env.new_string(report).expect("scene validation report").into_raw(),
+        Err(message) => {
+            let _ = env.throw_new("java/lang/IllegalArgumentException", message.as_str());
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_astra3d_app_NativeBridge_nativeEvaluateCurve(
+    mut env: JNIEnv,
+    _this: JObject,
+    payload: JString,
+    time: jfloat,
+) -> jfloat {
+    let result = read_java_string(&mut env, &payload)
+        .and_then(|source| animation::evaluate_curve_json(&source, time));
+    match result {
+        Ok(value) => value,
+        Err(message) => {
+            let _ = env.throw_new("java/lang/IllegalArgumentException", message.as_str());
+            0.0
+        }
+    }
+}
 
 #[no_mangle]
 pub extern "system" fn Java_com_astra3d_app_NativeBridge_nativeVersion(
