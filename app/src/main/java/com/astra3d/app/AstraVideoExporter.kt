@@ -19,7 +19,7 @@ import kotlin.math.sin
 
 /**
  * Exports a deterministic 3D turntable preview through Android's hardware video encoder.
- * Output is H.264 video inside an MP4 container. Audio is intentionally not added in 0.3.
+ * Output is H.264 video inside an MP4 container. Audio is intentionally not added in 0.4.0.
  */
 object AstraVideoExporter {
     data class Config(

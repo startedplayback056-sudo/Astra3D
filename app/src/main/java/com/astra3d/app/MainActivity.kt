@@ -21,6 +21,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Redo
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Download
@@ -40,6 +43,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -133,6 +142,55 @@ private fun AstraStudioScreen(
     var textureName by remember { mutableStateOf("No image texture") }
     var projectName by remember { mutableStateOf("Untitled Project") }
     var pendingProjectText by remember { mutableStateOf<String?>(null) }
+    var canUndo by remember { mutableStateOf(native.nativeHistoryCanUndo()) }
+    var canRedo by remember { mutableStateOf(native.nativeHistoryCanRedo()) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameDraft by remember { mutableStateOf("") }
+    var viewportView by remember { mutableStateOf<AstraGLView?>(null) }
+
+    fun recordSceneEdit() {
+        native.nativeHistoryPush(EditorHistoryCodec.encode(sceneObjects.toList(), selectedObjectId))
+        canUndo = native.nativeHistoryCanUndo()
+        canRedo = native.nativeHistoryCanRedo()
+    }
+
+    fun applyHistorySnapshot(encoded: String) {
+        if (encoded.isBlank()) return
+        val snapshot = EditorHistoryCodec.decode(encoded)
+        sceneObjects.clear()
+        sceneObjects.addAll(snapshot.objects)
+        selectedObjectId = snapshot.selectedId.takeIf { id -> snapshot.objects.any { it.id == id } }
+            ?: snapshot.objects.first().id
+        nextObjectId = (snapshot.objects.maxOfOrNull { it.id } ?: 0) + 1
+        canUndo = native.nativeHistoryCanUndo()
+        canRedo = native.nativeHistoryCanRedo()
+    }
+
+    fun undoSceneEdit() {
+        val current = EditorHistoryCodec.encode(sceneObjects.toList(), selectedObjectId)
+        val restored = native.nativeHistoryUndo(current)
+        if (restored.isBlank()) {
+            scope.launch { snackbar.showSnackbar("Tidak ada aksi yang bisa di-undo.") }
+        } else {
+            runCatching { applyHistorySnapshot(restored) }
+                .onFailure { error -> scope.launch { snackbar.showSnackbar("Undo gagal: ${error.message}") } }
+        }
+        canUndo = native.nativeHistoryCanUndo()
+        canRedo = native.nativeHistoryCanRedo()
+    }
+
+    fun redoSceneEdit() {
+        val current = EditorHistoryCodec.encode(sceneObjects.toList(), selectedObjectId)
+        val restored = native.nativeHistoryRedo(current)
+        if (restored.isBlank()) {
+            scope.launch { snackbar.showSnackbar("Tidak ada aksi yang bisa di-redo.") }
+        } else {
+            runCatching { applyHistorySnapshot(restored) }
+                .onFailure { error -> scope.launch { snackbar.showSnackbar("Redo gagal: ${error.message}") } }
+        }
+        canUndo = native.nativeHistoryCanUndo()
+        canRedo = native.nativeHistoryCanRedo()
+    }
 
     val saveProjectLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -170,6 +228,7 @@ private fun AstraStudioScreen(
                     }
                 }
                 result.onSuccess { project ->
+                    recordSceneEdit()
                     sceneObjects.clear()
                     sceneObjects.addAll(project.objects)
                     selectedObjectId = project.objects.first().id
@@ -199,6 +258,30 @@ private fun AstraStudioScreen(
     val activeObject = sceneSnapshot.firstOrNull { it.id == selectedObjectId } ?: sceneSnapshot.first()
     val objectName = activeObject.name
     val vertices = remember(sceneSnapshot) { buildPreviewVertices(native, sceneSnapshot) }
+
+    fun duplicateSelectedObject() {
+        if (sceneObjects.size >= 1000) {
+            scope.launch { snackbar.showSnackbar("Batas 1000 objek per scene sudah tercapai.") }
+            return
+        }
+        recordSceneEdit()
+        val source = sceneObjects.firstOrNull { it.id == selectedObjectId } ?: return
+        val id = nextObjectId++
+        sceneObjects.add(source.copy(id = id, name = "${source.name} Copy", positionX = source.positionX + 1f))
+        selectedObjectId = id
+        panel = PanelSection.SCENE
+    }
+
+    fun deleteSelectedObject() {
+        if (sceneObjects.size <= 1) {
+            scope.launch { snackbar.showSnackbar("Scene harus memiliki minimal satu objek.") }
+            return
+        }
+        recordSceneEdit()
+        val index = sceneObjects.indexOfFirst { it.id == selectedObjectId }
+        sceneObjects.removeAll { it.id == selectedObjectId }
+        selectedObjectId = sceneObjects.getOrNull((index - 1).coerceAtLeast(0))?.id ?: sceneObjects.first().id
+    }
 
     val glbLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("model/gltf-binary")
@@ -373,11 +456,19 @@ private fun AstraStudioScreen(
                 projectName = projectName,
                 showMenu = showMenu,
                 onMenuChange = { showMenu = it },
+                canUndo = canUndo,
+                canRedo = canRedo,
+                onUndo = { undoSceneEdit() },
+                onRedo = { redoSceneEdit() },
+                onDuplicateSelected = { duplicateSelectedObject() },
+                onRenameSelected = { renameDraft = activeObject.name; showRenameDialog = true },
+                onDeleteSelected = { deleteSelectedObject() },
                 onExportGlb = { prepareGlbExport() },
                 onExportMp4 = { prepareVideoExport() },
                 onSaveProject = { prepareProjectSave() },
                 onOpenProject = { openProjectLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*")) },
                 onNewScene = {
+                    recordSceneEdit()
                     sceneObjects.clear()
                     sceneObjects.add(StudioObject(nextObjectId, "Cube", 0, 0f))
                     selectedObjectId = nextObjectId
@@ -418,6 +509,7 @@ private fun AstraStudioScreen(
                     modifier = Modifier.fillMaxSize(),
                     factory = { viewContext ->
                         AstraGLView(viewContext, vertices).also { view ->
+                            viewportView = view
                             view.setTint(materialColor.red, materialColor.green, materialColor.blue)
                             view.setAutoRotate(autoRotate)
                             onViewportReady(view)
@@ -426,6 +518,7 @@ private fun AstraStudioScreen(
                         }
                     },
                     update = { view ->
+                        viewportView = view
                         view.setVertices(vertices)
                         view.setTint(materialColor.red, materialColor.green, materialColor.blue)
                         view.setAutoRotate(autoRotate)
@@ -433,6 +526,7 @@ private fun AstraStudioScreen(
                     },
                     onRelease = { view ->
                         view.onPause()
+                        viewportView = null
                         onViewportReady(null)
                     }
                 )
@@ -455,7 +549,14 @@ private fun AstraStudioScreen(
                     modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("${native.nativeVersion()}  •  Touch orbit / pinch zoom", color = Color(0xFFAAB8C8), fontSize = 10.sp)
+                    Text("${native.nativeVersion()}  •  1 finger orbit / 2 fingers pan + zoom", color = Color(0xFFAAB8C8), fontSize = 9.sp)
+                }
+                IconButton(
+                    onClick = { viewportView?.resetView() },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).size(38.dp)
+                        .clip(CircleShape).background(Color(0xCC1D2A38))
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Reset viewport", tint = AstraAccent)
                 }
             }
 
@@ -464,6 +565,7 @@ private fun AstraStudioScreen(
                 onModeChange = { transformMode = it; panel = PanelSection.TOOLS },
                 onToggleScene = { panel = PanelSection.SCENE },
                 onAddPrimitive = { kind ->
+                    recordSceneEdit()
                     val name = when (kind) { 1 -> "UV Sphere"; 2 -> "Cylinder"; else -> "Cube" }
                     val id = nextObjectId++
                     val position = (sceneObjects.size - (sceneObjects.size - 1) / 2f) * 1.15f
@@ -480,18 +582,13 @@ private fun AstraStudioScreen(
                 selectedObject = activeObject,
                 transformMode = transformMode,
                 vertices = vertices,
+                onTransformStart = { recordSceneEdit() },
                 onTransformChange = { updated ->
                     val objectIndex = sceneObjects.indexOfFirst { it.id == updated.id }
                     if (objectIndex >= 0) sceneObjects[objectIndex] = updated
                 },
                 onSelectObject = { selectedObjectId = it },
-                onRemoveObject = {
-                    if (sceneObjects.size > 1) {
-                        val index = sceneObjects.indexOfFirst { it.id == selectedObjectId }
-                        sceneObjects.removeAll { it.id == selectedObjectId }
-                        selectedObjectId = sceneObjects.getOrNull((index - 1).coerceAtLeast(0))?.id ?: sceneObjects.first().id
-                    }
-                },
+                onRemoveObject = { deleteSelectedObject() },
                 materialColor = materialColor,
                 metallic = metallic,
                 roughness = roughness,
@@ -517,6 +614,33 @@ private fun AstraStudioScreen(
             BottomPanelNavigation(selected = panel, onSelect = { panel = it })
         }
     }
+
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("Rename Object") },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it.take(64) },
+                    singleLine = true,
+                    label = { Text("Object name") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val newName = renameDraft.trim()
+                    if (newName.isNotEmpty() && newName != activeObject.name) {
+                        recordSceneEdit()
+                        val index = sceneObjects.indexOfFirst { it.id == selectedObjectId }
+                        if (index >= 0) sceneObjects[index] = sceneObjects[index].copy(name = newName)
+                    }
+                    showRenameDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showRenameDialog = false }) { Text("Cancel") } }
+        )
+    }
 }
 
 @Composable
@@ -526,6 +650,13 @@ private fun AstraTopBar(
     projectName: String,
     showMenu: Boolean,
     onMenuChange: (Boolean) -> Unit,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onDuplicateSelected: () -> Unit,
+    onRenameSelected: () -> Unit,
+    onDeleteSelected: () -> Unit,
     onExportGlb: () -> Unit,
     onExportMp4: () -> Unit,
     onSaveProject: () -> Unit,
@@ -545,6 +676,12 @@ private fun AstraTopBar(
             Text("ASTRA3D", color = AstraText, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
             Text("$objectName  •  $objectCount objects  •  $projectName", color = AstraMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Filled.Undo, contentDescription = "Undo", tint = if (canUndo) AstraAccent else AstraMuted)
+        }
+        IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Filled.Redo, contentDescription = "Redo", tint = if (canRedo) AstraAccent else AstraMuted)
+        }
         Box {
             IconButton(onClick = { onMenuChange(true) }) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "Project menu", tint = AstraText)
@@ -553,6 +690,10 @@ private fun AstraTopBar(
                 DropdownMenuItem(text = { Text("New Scene") }, onClick = { onMenuChange(false); onNewScene() })
                 DropdownMenuItem(text = { Text("Open Project  •  .astra") }, onClick = { onMenuChange(false); onOpenProject() })
                 DropdownMenuItem(text = { Text("Save Project  •  .astra") }, onClick = { onMenuChange(false); onSaveProject() })
+                HorizontalDivider()
+                DropdownMenuItem(text = { Text("Duplicate Selected") }, onClick = { onMenuChange(false); onDuplicateSelected() })
+                DropdownMenuItem(text = { Text("Rename Selected") }, onClick = { onMenuChange(false); onRenameSelected() })
+                DropdownMenuItem(text = { Text("Delete Selected") }, onClick = { onMenuChange(false); onDeleteSelected() })
                 HorizontalDivider()
                 DropdownMenuItem(text = { Text("Export GLB  •  3D model") }, onClick = { onMenuChange(false); onExportGlb() })
                 DropdownMenuItem(text = { Text("Export MP4  •  Turntable") }, onClick = { onMenuChange(false); onExportMp4() })
@@ -643,6 +784,7 @@ private fun WorkspacePanel(
     selectedObject: StudioObject,
     transformMode: String,
     vertices: FloatArray,
+    onTransformStart: () -> Unit,
     onTransformChange: (StudioObject) -> Unit,
     onSelectObject: (Int) -> Unit,
     onRemoveObject: () -> Unit,
@@ -687,7 +829,7 @@ private fun WorkspacePanel(
                 onSelect = onSelectObject,
                 onRemove = onRemoveObject
             )
-            PanelSection.TOOLS -> ToolsPanel(workspace, selectedObject, transformMode, onTransformChange)
+            PanelSection.TOOLS -> ToolsPanel(workspace, selectedObject, transformMode, onTransformStart, onTransformChange)
             PanelSection.MATERIAL -> MaterialPanel(materialColor, metallic, roughness, textureName, onColorChange, onAddTexture, onMetallicChange, onRoughnessChange)
             PanelSection.ANIMATION -> AnimationPanel(autoRotate, videoDuration, videoFps, onAutoRotateChange, onDurationChange, onFpsChange)
             PanelSection.EXPORT -> ExportPanel(videoResolution, onResolutionChange, isExporting, exportProgress, onExportGlb, onExportMp4)
@@ -750,6 +892,7 @@ private fun ToolsPanel(
     workspace: Workspace,
     selectedObject: StudioObject,
     transformMode: String,
+    onTransformStart: () -> Unit,
     onTransformChange: (StudioObject) -> Unit
 ) {
     when (workspace) {
@@ -757,19 +900,19 @@ private fun ToolsPanel(
             Text("OBJECT TRANSFORM • ${transformMode}", color = AstraMuted, fontSize = 9.sp)
             when (transformMode) {
                 "MOVE" -> {
-                    TransformAxisSlider("X", selectedObject.positionX, -5f..5f) { onTransformChange(selectedObject.copy(positionX = it)) }
-                    TransformAxisSlider("Y", selectedObject.positionY, -5f..5f) { onTransformChange(selectedObject.copy(positionY = it)) }
-                    TransformAxisSlider("Z", selectedObject.positionZ, -5f..5f) { onTransformChange(selectedObject.copy(positionZ = it)) }
+                    TransformAxisSlider("X", selectedObject.positionX, -5f..5f, onTransformStart) { onTransformChange(selectedObject.copy(positionX = it)) }
+                    TransformAxisSlider("Y", selectedObject.positionY, -5f..5f, onTransformStart) { onTransformChange(selectedObject.copy(positionY = it)) }
+                    TransformAxisSlider("Z", selectedObject.positionZ, -5f..5f, onTransformStart) { onTransformChange(selectedObject.copy(positionZ = it)) }
                 }
                 "ROTATE" -> {
-                    TransformAxisSlider("X°", selectedObject.rotationX, -180f..180f) { onTransformChange(selectedObject.copy(rotationX = it)) }
-                    TransformAxisSlider("Y°", selectedObject.rotationY, -180f..180f) { onTransformChange(selectedObject.copy(rotationY = it)) }
-                    TransformAxisSlider("Z°", selectedObject.rotationZ, -180f..180f) { onTransformChange(selectedObject.copy(rotationZ = it)) }
+                    TransformAxisSlider("X°", selectedObject.rotationX, -180f..180f, onTransformStart) { onTransformChange(selectedObject.copy(rotationX = it)) }
+                    TransformAxisSlider("Y°", selectedObject.rotationY, -180f..180f, onTransformStart) { onTransformChange(selectedObject.copy(rotationY = it)) }
+                    TransformAxisSlider("Z°", selectedObject.rotationZ, -180f..180f, onTransformStart) { onTransformChange(selectedObject.copy(rotationZ = it)) }
                 }
                 "SCALE" -> {
-                    TransformAxisSlider("X", selectedObject.scaleX, 0.1f..3f) { onTransformChange(selectedObject.copy(scaleX = it)) }
-                    TransformAxisSlider("Y", selectedObject.scaleY, 0.1f..3f) { onTransformChange(selectedObject.copy(scaleY = it)) }
-                    TransformAxisSlider("Z", selectedObject.scaleZ, 0.1f..3f) { onTransformChange(selectedObject.copy(scaleZ = it)) }
+                    TransformAxisSlider("X", selectedObject.scaleX, 0.1f..3f, onTransformStart) { onTransformChange(selectedObject.copy(scaleX = it)) }
+                    TransformAxisSlider("Y", selectedObject.scaleY, 0.1f..3f, onTransformStart) { onTransformChange(selectedObject.copy(scaleY = it)) }
+                    TransformAxisSlider("Z", selectedObject.scaleZ, 0.1f..3f, onTransformStart) { onTransformChange(selectedObject.copy(scaleZ = it)) }
                 }
                 else -> Text("Pilih MOVE, ROTATE, atau SCALE untuk mengubah objek aktif: ${selectedObject.name}.", color = AstraText, fontSize = 10.sp)
             }
@@ -796,15 +939,61 @@ private fun ToolsPanel(
 }
 
 @Composable
-private fun TransformAxisSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+private fun TransformAxisSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onEditStart: () -> Unit,
+    onChange: (Float) -> Unit
+) {
+    var trackingSlider by remember { mutableStateOf(false) }
+    var numericText by remember(value) { mutableStateOf(String.format(java.util.Locale.US, "%.2f", value)) }
+    val keyboard = LocalSoftwareKeyboardController.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, color = AstraMuted, fontSize = 9.sp, modifier = Modifier.width(24.dp))
         Slider(
-            value = value.coerceIn(range), onValueChange = onChange,
-            valueRange = range, modifier = Modifier.weight(1f),
+            value = value.coerceIn(range),
+            onValueChange = { next ->
+                if (!trackingSlider) {
+                    onEditStart()
+                    trackingSlider = true
+                }
+                onChange(next)
+            },
+            onValueChangeFinished = { trackingSlider = false },
+            valueRange = range,
+            modifier = Modifier.weight(1f),
             colors = SliderDefaults.colors(thumbColor = AstraAccent, activeTrackColor = AstraAccent)
         )
-        Text(String.format(java.util.Locale.US, "%.2f", value), color = AstraText, fontSize = 9.sp, modifier = Modifier.width(42.dp))
+        OutlinedTextField(
+            value = numericText,
+            onValueChange = { input ->
+                if (input.length <= 12 && input.matches(Regex("-?\\d*([,\\.]\\d*)?"))) numericText = input
+            },
+            modifier = Modifier.width(72.dp).height(54.dp),
+            singleLine = true,
+            textStyle = androidx.compose.ui.text.TextStyle(color = AstraText, fontSize = 10.sp, textAlign = TextAlign.End),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                val parsed = numericText.replace(",", ".").toFloatOrNull()
+                if (parsed != null && parsed.isFinite()) {
+                    onEditStart()
+                    val clamped = parsed.coerceIn(range)
+                    onChange(clamped)
+                    numericText = String.format(java.util.Locale.US, "%.2f", clamped)
+                } else {
+                    numericText = String.format(java.util.Locale.US, "%.2f", value)
+                }
+                keyboard?.hide()
+            }),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = AstraAccent,
+                unfocusedBorderColor = Color(0xFF405164),
+                focusedTextColor = AstraText,
+                unfocusedTextColor = AstraText,
+                cursorColor = AstraAccent
+            )
+        )
     }
 }
 

@@ -13,7 +13,7 @@ The mobile editor adopts the task-oriented workspace pattern used by established
 
 ## Workspace responsibilities and status
 
-| Workspace | Intended responsibility | Available in 0.3 |
+| Workspace | Intended responsibility | Available in 0.4 |
 |---|---|---|
 | Modeling | Scene assembly, primitive creation and object selection | Primitive cube/sphere/cylinder, object list, select/remove, per-object Move/Rotate/Scale and orbit/zoom |
 | Sculpt | Draw, Clay, Smooth, Grab and Crease brushes | UI map only; mesh deformation is not active |
@@ -73,3 +73,12 @@ The mobile editor adopts the task-oriented workspace pattern used by established
 - Texture reading, GLB generation, GLB file writing and MP4 encoding run off the Compose UI thread.
 - Viewport geometry updates are queued to the GL rendering thread.
 - No broad storage permission is needed because file access uses Android's document picker.
+
+
+## 0.4 editor interactions
+
+- Top bar: Rust-backed Undo and Redo actions.
+- Object menu: Duplicate, Rename, and Delete Selected.
+- Transform tools: Move / Rotate / Scale sliders plus numeric value entry.
+- Viewport: one-finger orbit; two-finger pan and pinch zoom; reset camera.
+- Outliner: tap an object row to make it active.

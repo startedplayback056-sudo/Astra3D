@@ -1,7 +1,7 @@
 {
   "format": "astra3d-project",
   "schemaVersion": 1,
-  "applicationVersion": "0.3.0",
+  "applicationVersion": "0.4.0",
   "projectName": "Astra3D Sample Scene",
   "objects": [
     {

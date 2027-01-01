@@ -40,6 +40,10 @@ class AstraRenderer(initial: FloatArray) : GLSurfaceView.Renderer {
     @Volatile private var sceneCenterX = 0f
     @Volatile private var sceneCenterY = 0f
     @Volatile private var sceneCenterZ = 0f
+    @Volatile private var framedCenterX = 0f
+    @Volatile private var framedCenterY = 0f
+    @Volatile private var framedCenterZ = 0f
+    @Volatile private var framedZoom = 3.2f
 
     fun setVertices(vertices: FloatArray) {
         data = vertices
@@ -52,7 +56,29 @@ class AstraRenderer(initial: FloatArray) : GLSurfaceView.Renderer {
     }
 
     fun zoomBy(factor: Float) {
+        if (!factor.isFinite()) return
         zoom = (zoom * factor).coerceIn(1.5f, 12f)
+    }
+
+    fun panBy(dx: Float, dy: Float) {
+        if (!dx.isFinite() || !dy.isFinite()) return
+        val yawRadians = Math.toRadians(yaw.toDouble())
+        val unitsPerPixel = zoom / surfaceHeight.coerceAtLeast(1) * 1.35f
+        val rightX = kotlin.math.cos(yawRadians).toFloat()
+        val rightZ = -kotlin.math.sin(yawRadians).toFloat()
+        sceneCenterX -= rightX * dx * unitsPerPixel
+        sceneCenterZ -= rightZ * dx * unitsPerPixel
+        sceneCenterY += dy * unitsPerPixel
+    }
+
+    fun resetView() {
+        yaw = 35f
+        pitch = 22f
+        zoom = 3.2f
+        sceneCenterX = framedCenterX
+        sceneCenterY = framedCenterY
+        sceneCenterZ = framedCenterZ
+        zoom = framedZoom
     }
 
     fun setTint(red: Float, green: Float, blue: Float) {
@@ -150,12 +176,15 @@ class AstraRenderer(initial: FloatArray) : GLSurfaceView.Renderer {
                 }
                 index += 6
             }
-            sceneCenterX = (min[0] + max[0]) * 0.5f
-            sceneCenterY = (min[1] + max[1]) * 0.5f
-            sceneCenterZ = (min[2] + max[2]) * 0.5f
+            framedCenterX = (min[0] + max[0]) * 0.5f
+            framedCenterY = (min[1] + max[1]) * 0.5f
+            framedCenterZ = (min[2] + max[2]) * 0.5f
+            sceneCenterX = framedCenterX
+            sceneCenterY = framedCenterY
+            sceneCenterZ = framedCenterZ
             val extent = maxOf(max[0] - min[0], max[1] - min[1], max[2] - min[2])
-            val neededDistance = extent * 1.8f + 2.5f
-            zoom = maxOf(zoom, neededDistance.coerceAtMost(12f))
+            framedZoom = (extent * 1.8f + 2.5f).coerceIn(1.5f, 12f)
+            zoom = framedZoom
         }
     }
 

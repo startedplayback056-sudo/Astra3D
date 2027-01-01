@@ -1,4 +1,4 @@
-name: Astra3D Android 0.3 APK + project / GLB validation
+name: Astra3D Android 0.4 APK + project / GLB validation
 
 on:
   push:
@@ -91,7 +91,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: Astra3D-Studio-Android-0.3
+          name: Astra3D-Studio-Android-0.4
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

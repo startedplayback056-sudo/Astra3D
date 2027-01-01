@@ -9,6 +9,14 @@ class NativeBridge {
     /** Exports a scene snapshot JSON to a standards-based GLB 2.0 byte array. */
     external fun nativeExportGlb(sceneJson: String): ByteArray
 
+    /** Scene edit history is stored in the Rust core, with bounded undo/redo snapshots. */
+    external fun nativeHistoryPush(snapshotJson: String)
+    external fun nativeHistoryUndo(currentSnapshotJson: String): String
+    external fun nativeHistoryRedo(currentSnapshotJson: String): String
+    external fun nativeHistoryReset()
+    external fun nativeHistoryCanUndo(): Boolean
+    external fun nativeHistoryCanRedo(): Boolean
+
     companion object {
         init { System.loadLibrary("astra3d_core") }
     }

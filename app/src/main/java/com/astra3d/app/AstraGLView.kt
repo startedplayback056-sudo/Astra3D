@@ -13,6 +13,8 @@ class AstraGLView(context: Context, initialVertices: FloatArray) : GLSurfaceView
     private var previousX = 0f
     private var previousY = 0f
     private var previousPinchDistance = 0f
+    private var previousCentroidX = 0f
+    private var previousCentroidY = 0f
 
     init {
         setEGLContextClientVersion(2)
@@ -40,6 +42,10 @@ class AstraGLView(context: Context, initialVertices: FloatArray) : GLSurfaceView
         queueEvent { astraRenderer.setAutoRotate(enabled) }
     }
 
+    fun resetView() {
+        astraRenderer.resetView()
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -49,15 +55,22 @@ class AstraGLView(context: Context, initialVertices: FloatArray) : GLSurfaceView
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 previousPinchDistance = pointerDistance(event)
+                previousCentroidX = (event.getX(0) + event.getX(1)) * 0.5f
+                previousCentroidY = (event.getY(0) + event.getY(1)) * 0.5f
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (event.pointerCount >= 2) {
                     val currentDistance = pointerDistance(event)
-                    if (previousPinchDistance > 0f) {
-                        astraRenderer.zoomBy(previousPinchDistance / currentDistance.coerceAtLeast(1f))
+                    val centroidX = (event.getX(0) + event.getX(1)) * 0.5f
+                    val centroidY = (event.getY(0) + event.getY(1)) * 0.5f
+                    if (previousPinchDistance > 0f && currentDistance > 1f) {
+                        astraRenderer.zoomBy(previousPinchDistance / currentDistance)
                     }
+                    astraRenderer.panBy(centroidX - previousCentroidX, centroidY - previousCentroidY)
                     previousPinchDistance = currentDistance
+                    previousCentroidX = centroidX
+                    previousCentroidY = centroidY
                 } else {
                     astraRenderer.orbitBy((event.x - previousX) * 0.6f, (event.y - previousY) * 0.6f)
                 }
@@ -67,6 +80,8 @@ class AstraGLView(context: Context, initialVertices: FloatArray) : GLSurfaceView
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 previousPinchDistance = 0f
+                previousCentroidX = 0f
+                previousCentroidY = 0f
                 val remainingIndex = if (event.actionIndex == 0) 1 else 0
                 if (remainingIndex < event.pointerCount) {
                     previousX = event.getX(remainingIndex)
@@ -76,6 +91,8 @@ class AstraGLView(context: Context, initialVertices: FloatArray) : GLSurfaceView
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 previousPinchDistance = 0f
+                previousCentroidX = 0f
+                previousCentroidY = 0f
                 return true
             }
         }
@@ -86,6 +103,6 @@ class AstraGLView(context: Context, initialVertices: FloatArray) : GLSurfaceView
         if (event.pointerCount < 2) return 0f
         val dx = event.getX(0) - event.getX(1)
         val dy = event.getY(0) - event.getY(1)
-        return sqrt(dx * dx + dy * dy)
+        return sqrt(dx * dx + dy * dy).toFloat()
     }
 }

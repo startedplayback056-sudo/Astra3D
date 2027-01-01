@@ -1,11 +1,21 @@
 use base64::Engine;
 use jni::objects::{JObject, JString};
-use jni::sys::{jbyte, jbyteArray, jfloatArray, jint, jstring};
+use jni::sys::{jbyte, jbyteArray, jboolean, jfloatArray, jint, jstring};
 use jni::JNIEnv;
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
 
-const VERSION: &str = "Astra3D Rust Core 0.3.0";
+mod editor_history;
+use editor_history::EditorHistory;
+
+static EDITOR_HISTORY: OnceLock<Mutex<EditorHistory>> = OnceLock::new();
+
+fn editor_history() -> &'static Mutex<EditorHistory> {
+    EDITOR_HISTORY.get_or_init(|| Mutex::new(EditorHistory::default()))
+}
+
+const VERSION: &str = "Astra3D Rust Core 0.4.0";
 
 #[no_mangle]
 pub extern "system" fn Java_com_astra3d_app_NativeBridge_nativeVersion(
@@ -68,6 +78,89 @@ pub extern "system" fn Java_com_astra3d_app_NativeBridge_nativeExportGlb(
         return std::ptr::null_mut();
     }
     array.into_raw() as jbyteArray
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_astra3d_app_NativeBridge_nativeHistoryPush(
+    mut env: JNIEnv,
+    _this: JObject,
+    payload: JString,
+) {
+    let snapshot: String = match env.get_string(&payload) {
+        Ok(value) => value.into(),
+        Err(error) => {
+            let message = error.to_string();
+            let _ = env.throw_new("java/lang/IllegalArgumentException", message.as_str());
+            return;
+        }
+    };
+    if let Ok(mut history) = editor_history().lock() {
+        history.checkpoint(snapshot);
+    } else {
+        let _ = env.throw_new("java/lang/IllegalStateException", "Editor history lock is unavailable");
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_astra3d_app_NativeBridge_nativeHistoryUndo(
+    mut env: JNIEnv,
+    _this: JObject,
+    current: JString,
+) -> jstring {
+    let snapshot: String = match env.get_string(&current) {
+        Ok(value) => value.into(),
+        Err(error) => {
+            let message = error.to_string();
+            let _ = env.throw_new("java/lang/IllegalArgumentException", message.as_str());
+            return std::ptr::null_mut();
+        }
+    };
+    let restored = editor_history().lock().ok().and_then(|mut history| history.undo(snapshot));
+    env.new_string(restored.unwrap_or_default()).expect("history result string").into_raw()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_astra3d_app_NativeBridge_nativeHistoryRedo(
+    mut env: JNIEnv,
+    _this: JObject,
+    current: JString,
+) -> jstring {
+    let snapshot: String = match env.get_string(&current) {
+        Ok(value) => value.into(),
+        Err(error) => {
+            let message = error.to_string();
+            let _ = env.throw_new("java/lang/IllegalArgumentException", message.as_str());
+            return std::ptr::null_mut();
+        }
+    };
+    let restored = editor_history().lock().ok().and_then(|mut history| history.redo(snapshot));
+    env.new_string(restored.unwrap_or_default()).expect("history result string").into_raw()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_astra3d_app_NativeBridge_nativeHistoryReset(
+    _env: JNIEnv,
+    _this: JObject,
+) {
+    if let Ok(mut history) = editor_history().lock() {
+        history.clear();
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_astra3d_app_NativeBridge_nativeHistoryCanUndo(
+    _env: JNIEnv,
+    _this: JObject,
+) -> jboolean {
+    editor_history().lock().map(|history| if history.can_undo() { 1 } else { 0 }).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_astra3d_app_NativeBridge_nativeHistoryCanRedo(
+    _env: JNIEnv,
+    _this: JObject,
+) -> jboolean {
+    editor_history().lock().map(|history| if history.can_redo() { 1 } else { 0 }).unwrap_or(0)
 }
 
 fn primitive_vertices(kind: i32) -> Vec<f32> {
@@ -192,15 +285,14 @@ fn normal_for_triangle(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
     let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
     let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
     let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-
-    // Handle degenerate triangles near sphere poles.
     if length.is_finite() && length > 1.0e-8 {
         return [n[0] / length, n[1] / length, n[2] / length];
     }
 
+    // Pole triangles on UV spheres may be degenerate. Use the radial direction
+    // so exported normals remain finite and unit length for glTF validators.
     let center = [a[0] + b[0] + c[0], a[1] + b[1] + c[1], a[2] + b[2] + c[2]];
     let center_length = (center[0] * center[0] + center[1] * center[1] + center[2] * center[2]).sqrt();
-
     if center_length.is_finite() && center_length > 1.0e-8 {
         return [center[0] / center_length, center[1] / center_length, center[2] / center_length];
     }
@@ -409,7 +501,7 @@ pub fn build_glb(source: &str) -> Result<Vec<u8>, String> {
     }
 
     let mut root = json!({
-        "asset":{"version":"2.0","generator":"Astra3D Rust Scene Exporter 0.3.0","extras":{"projectName":document.get("assetName").and_then(Value::as_str).unwrap_or("Astra3D Scene")}},
+        "asset":{"version":"2.0","generator":"Astra3D Rust Scene Exporter 0.4.0","extras":{"projectName":document.get("assetName").and_then(Value::as_str).unwrap_or("Astra3D Scene")}},
         "scene":0,
         "scenes":[{"name":"Astra3D Scene","nodes":roots}],
         "nodes":gltf_nodes,
@@ -464,7 +556,7 @@ pub fn build_glb(source: &str) -> Result<Vec<u8>, String> {
     }
     if !animations_out.is_empty() { root["animations"] = json!(animations_out); }
 
-    // Include animation accessors and buffer views in the final GLB JSON.
+    // Animation channels may append accessors and buffer views after mesh data.
     root["accessors"] = json!(accessors);
     root["bufferViews"] = json!(buffer_views);
     root["buffers"][0]["byteLength"] = json!(binary.len());
@@ -501,6 +593,15 @@ mod tests {
 
     #[test]
     fn cube_has_36_vertices() { assert_eq!(cube().len(), 36 * 6); }
+
+    #[test]
+    fn degenerate_triangle_normal_is_unit_length() {
+        let point = [0.0, 0.65, 0.0];
+        let normal = normal_for_triangle(point, point, point);
+        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        assert!(length.is_finite());
+        assert!((length - 1.0).abs() < 1.0e-5);
+    }
 
 
     #[test]

@@ -1,14 +1,15 @@
-# Astra3D Studio — Android 0.3 Foundation
+# Astra3D Studio — Android 0.4 Editor Foundation
 
 Astra3D is an Android-first 3D editor foundation with a native Rust geometry/export core. This package is an improved continuation of the previous Android build; it is **not** the planned full Rust rewrite. The mobile UI and Android platform adapters are still Kotlin/Jetpack Compose, while geometry generation and GLB serialization run in Rust over JNI.
 
-## What's improved in 0.3
+## What's included in 0.4
 
 ### Editor and viewport
 - Dark mobile studio shell with Modeling, Sculpt, UV Edit, Materials, Animation, and Render workspaces.
-- OpenGL ES 2 viewport with ground grid, touch orbit, pinch zoom, and automatic scene framing.
-- Add, select, and remove Cube, UV Sphere, and Cylinder objects.
-- Per-object **Move X/Y/Z**, **Rotate X/Y/Z**, and **Scale X/Y/Z** controls. The same transforms are applied to preview geometry and exported GLB node transforms.
+- OpenGL ES 2 viewport with ground grid, one-finger orbit, two-finger pan + pinch zoom, automatic scene framing, and reset-view control.
+- Add, select, duplicate, rename, and delete Cube, UV Sphere, and Cylinder objects through the mobile Outliner and object menu.
+- Per-object **Move X/Y/Z**, **Rotate X/Y/Z**, and **Scale X/Y/Z** controls with sliders and direct numeric entry. The same transforms are applied to preview geometry and exported GLB node transforms.
+- Rust-backed bounded undo/redo history for scene objects and selection (64 snapshots; new edits clear the redo branch).
 - Scene statistics and contextual panels.
 
 ### Native project files
@@ -33,7 +34,7 @@ Astra3D is an Android-first 3D editor foundation with a native Rust geometry/exp
 
 ## Current limits
 
-This is an editor foundation, not yet a complete Prisma3D or Blender replacement. The modeling workspace supports primitive objects and object-level transforms, but does not yet include vertex/edge/face topology, extrude, inset, bevel, loop cut, merge, modifiers, direct gizmos, snapping, or undo/redo. Sculpt brush labels and UV workspace are staged UI, not active deformation or unwrap tools. The app does not import GLB yet. It has one shared material in the UI, and the viewport/video shader does not sample imported image textures or provide full PBR lighting. Rigging, skinning, skeletal animation, editable keyframe timeline, audio muxing, and MCP are not implemented.
+This is an editor foundation, not yet a complete Prisma3D or Blender replacement. The modeling workspace supports primitive objects and object-level transforms, numeric entry, and scene undo/redo. It does not yet include vertex/edge/face topology, extrude, inset, bevel, loop cut, merge, modifiers, on-object axis gizmos, snapping, or multi-object transforms. Sculpt brush labels and UV workspace are staged UI, not active deformation or unwrap tools. The app does not import GLB yet. Selection is currently driven by the Outliner rather than tapping an object in the viewport. It has one shared material in the UI, and the viewport/video shader does not sample imported image textures or provide full PBR lighting. Rigging, skinning, skeletal animation, editable keyframe timeline, audio muxing, and MCP are not implemented. Undo/redo currently tracks scene objects and selection, not material or animation settings.
 
 The GLB exporter does not currently write skin joints, morph targets, cameras, lights, or the full range of glTF extensions. MP4 is a silent GLES turntable preview, not a final PBR render or timeline animation render. Validate exported assets in Blender or another glTF viewer before production use.
 
@@ -45,14 +46,14 @@ The GLB exporter does not currently write skin joints, morph targets, cameras, l
 - **Android MediaCodec + EGL + MediaMuxer** — local H.264 / MP4 export.
 - **Khronos glTF 2.0 + glTF Validator** — interchange format and CI validation.
 
-Filament/gltfio, wgpu/Vulkan, and Bevy ECS remain future evaluation candidates, not dependencies of this 0.3 build. See `docs/architecture.md`, `docs/export-pipeline.md`, and `docs/feature-matrix.md` for implementation boundaries.
+Filament/gltfio, wgpu/Vulkan, and Bevy ECS remain future evaluation candidates, not dependencies of this 0.4 build. See `docs/architecture.md`, `docs/export-pipeline.md`, and `docs/feature-matrix.md` for implementation boundaries.
 
 ## GitHub Actions build
 
 1. Create a GitHub repository and push the complete contents of this folder to `main`.
 2. Open **Actions** and run **Astra3D Android APK + GLB validation**.
 3. CI validates the included `.astra` sample, runs Rust tests, generates and validates a GLB fixture, builds the Rust ARM64 native library, then builds the Android debug APK.
-4. Download the `Astra3D-Studio-Android-0.3` artifact from the successful workflow run.
+4. Download the `Astra3D-Studio-Android-0.4` artifact from the successful workflow run.
 
 The workflow is configured for ARM64 (`arm64-v8a`), which is the first target for the Samsung Galaxy A26.
 
@@ -84,6 +85,7 @@ Astra3D/
 │   ├── AndroidManifest.xml
 │   └── java/com/astra3d/app/
 │       ├── MainActivity.kt
+│       ├── EditorHistory.kt
 │       ├── AstraGLView.kt
 │       ├── AstraRenderer.kt
 │       ├── AstraVideoExporter.kt
@@ -92,6 +94,7 @@ Astra3D/
 ├── rust/
 │   ├── Cargo.toml
 │   ├── src/lib.rs
+│   ├── src/editor_history.rs
 │   └── examples/export_smoke.rs
 ├── examples/sample.astra
 ├── scripts/

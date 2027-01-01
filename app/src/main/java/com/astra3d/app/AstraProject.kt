@@ -73,7 +73,7 @@ object AstraProjectCodec {
         return JSONObject().apply {
             put("format", "astra3d-project")
             put("schemaVersion", SCHEMA_VERSION)
-            put("applicationVersion", "0.3.0")
+            put("applicationVersion", "0.4.0")
             put("projectName", snapshot.projectName)
             put("objects", nodes)
             put("material", material)
